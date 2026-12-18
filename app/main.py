@@ -1,5 +1,8 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
 from app.schemas.task import TaskCreate, TaskUpdate, TaskPartialUpdate
+from sqlalchemy.orm import Session
+from app.db.database import get_db
+from app.models.task import Task
 
 app = FastAPI(
     title="TaskFlow API",
@@ -7,106 +10,97 @@ app = FastAPI(
     version="0.1.0",    
 )
 
-tasks = [
-    {
-        "id": 1,
-        "title": "Learn FastAPI",
-        "description": "Understand how endpoints work",
-        "completed": False
-    },
-    {
-        "id": 2,
-        "title": "Learn PostgreSQL",
-        "description": "Understand relational databases",
-        "completed": False
-    },
-    {
-        "id": 3,
-        "title": "Learn IA",
-        "description": "Understand IA",
-        "completed": True
-    }
-
-]
-
 @app.get("/")
 def root():
     return {"message": "Welcome to TaskFlow API"}
 
-# Show task in our dictionary
+# Create and get database session 
 @app.get("/tasks")
-def get_tasks():
+def get_tasks(db: Session = Depends(get_db)):
+    # Select from tasks
+    tasks = db.query(Task).all()
     return tasks
 
-# Create a new task with a pydantic structure
+# Create a new task and add to database
 @app.post("/tasks")
-def create_task(task: TaskCreate):
-    new_task = {
-        "id": len(tasks) + 1,
-        "title": task.title,
-        "description": task.description,
-        "completed": task.completed
-    }
+def create_task(task: TaskCreate, db: Session = Depends(get_db)):
+    new_task = Task(
+        title=task.title,
+        description=task.description,
+        completed=task.completed
+    )
 
-    tasks.append(new_task)
+    db.add(new_task)
+    db.commit()
+    db.refresh(new_task)
 
     return new_task
 
-# Get task if id exist in our dictionary of tasks
+# Get inf about a exist task with id
 @app.get("/tasks/{task_id}")
-def get_task(task_id: int):
+def get_task(task_id: int, db: Session = Depends(get_db)):
+    task = db.query(Task).filter(Task.id == task_id).first()
 
-    for task in tasks:
-        if task["id"] == task_id:
-            return task
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
 
-    raise HTTPException(
-        status_code=404,
-        detail="Task not found"
-    )
+    return task
 
-# Update full task if id exist
+# Update full task if id exists
 @app.put("/tasks/{task_id}")
-def update_task(task_id: int, updated_task: TaskUpdate):
+def update_task(
+    task_id: int,
+    updated_task: TaskUpdate,
+    db: Session = Depends(get_db)
+):
+    task = db.query(Task).filter(Task.id == task_id).first()
 
-    for task in tasks:
-        if task["id"] == task_id:
-            task["title"] = updated_task.title
-            task["description"] = updated_task.description
-            task["completed"] = updated_task.completed
-            return task
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
 
-    raise HTTPException(
-        status_code=404,
-        detail="Task not found"
-    )
+    task.title = updated_task.title
+    task.description = updated_task.description
+    task.completed = updated_task.completed
 
-# Update partial task if id exist
+    db.commit()
+    db.refresh(task)
+
+    return task
+
+# Update partial task if id exists
 @app.patch("/tasks/{task_id}")
-def partial_update_task(task_id: int, updated_task: TaskPartialUpdate):
+def partial_update_task(
+    task_id: int,
+    updated_task: TaskPartialUpdate,
+    db: Session = Depends(get_db)
+):
+    task = db.query(Task).filter(Task.id == task_id).first()
 
-    for task in tasks:
-        if task["id"] == task_id:
-            # Convert pydantic table of taskPartialUpdate in a python dictionary
-            # with exclude_unset=True exclude fields that were not entered
-            update_data = updated_task.model_dump(exclude_unset=True)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
 
-            for key, value in update_data.items():
-                task[key] = value
+    if updated_task.title is not None:
+        task.title = updated_task.title
 
-            return task
+    if updated_task.description is not None:
+        task.description = updated_task.description
 
-    raise HTTPException(
-        status_code=404,
-        detail="Task not found"
-    )
+    if updated_task.completed is not None:
+        task.completed = updated_task.completed
 
+    db.commit()
+    db.refresh(task)
+
+    return task
 # Delete task if id exist
 @app.delete("/tasks/{task_id}")
-def delete_task(task_id: int):
-    for task in tasks:
-        if task["id"] == task_id:
-            tasks.remove(task)
-            return {"message": "Task deleted successfully"}
+def delete_task(task_id: int, db: Session = Depends(get_db)):
+    task = db.query(Task).filter(Task.id == task_id).first()
 
-    raise HTTPException(status_code=404, detail="Task not found")
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+
+    db.delete(task)
+    db.commit()
+
+    return {"message": "Task deleted successfully"}
